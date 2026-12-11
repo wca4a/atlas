@@ -3,6 +3,13 @@
 Atlas follows the `version` in `.claude-plugin/plugin.json`. Claude Code uses it to decide whether there's an
 update, so raise it with every release (see "Releasing" in the README).
 
+## Unreleased
+
+- **Hoon (Urbit).** `.hoon` files are read by default. `/-` and `/+` imports become arrows into the desk's `sur/`
+  and `lib/` (faces like `a=name` and `*name` included), and `/=` paths into the desk. As Ford does, a name with
+  dashes falls back to folders when no file has the dashed name (`steward-gateway` → `sur/steward/gateway.hoon`).
+  The opening `::` comment is the file's summary, and arms (`++`, `+$`) make the outline Ask Claude reads.
+
 ## 0.3.1 (2026-12-10)
 
 - **Short file names for long paths** (#8, by moshethebeadle). File boxes keep their path inside the group, as

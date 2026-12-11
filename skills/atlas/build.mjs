@@ -21,7 +21,7 @@ const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
-const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py" };
+const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".hoon": "hoon" };
 // Salesforce Apex reads like Java. .cls is also LaTeX's class file, so Apex only counts inside classes/ (and triggers/).
 const APEX_DIR = { ".cls": "classes", ".trigger": "triggers" };
 const isApex = (f) => { const d = APEX_DIR[path.extname(f)]; return !!d && f.split("/").slice(0, -1).includes(d); };
@@ -163,7 +163,58 @@ function pyImports(f, text) {
   }
   return { local: [...local].filter((x) => x !== f), external };
 }
-const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports };
+// Hoon (Urbit): /- names a file in sur/, /+ one in lib/, both inside the file's own desk. A name may carry a face
+// (a=name) or a star (*name); Ford also reads dashes as folders when no file has the dashed name (steward-gateway →
+// sur/steward/gateway.hoon). /= and /* name a path from the desk root. A desk root is the nearest folder above the
+// file holding desk.bill or sys.kelvin, else the folder above its app/lib/sur/mar/ted/gen/tests folder.
+const deskRoots = new Map();
+function deskOf(f) {
+  const parts = f.split("/").slice(0, -1);
+  for (let i = parts.length; i >= 0; i--) {
+    const d = parts.slice(0, i).join("/");
+    if (!deskRoots.has(d)) deskRoots.set(d, ["desk.bill", "sys.kelvin"].some((x) => fs.existsSync(path.join(repo, d, x))));
+    if (deskRoots.get(d)) return d ? d + "/" : "";
+  }
+  const i = parts.findIndex((x) => ["app", "lib", "sur", "mar", "ted", "gen", "tests"].includes(x));
+  return i > 0 ? parts.slice(0, i).join("/") + "/" : "";
+}
+function hoonImports(f, text) {
+  const desk = deskOf(f), local = new Set(), external = [];
+  const runes = [];
+  let cur = null;
+  for (const line of text.split("\n")) { // the imports head the file, after any :: comments; a rune's list may wrap
+    const m = line.match(/^\/([-+=*])\s+(.*)$/);
+    if (m) { runes.push((cur = { rune: m[1], body: m[2].replace(/::.*$/, "") })); continue; }
+    if (/^\s*(::.*)?$/.test(line)) { cur = null; continue; }
+    if (cur && /^\s/.test(line)) { cur.body += " " + line.replace(/::.*$/, ""); continue; }
+    if (!line.startsWith("/")) break;
+  }
+  const resolve = (dir, name) => { // try each dash as a folder, left to right: a-b-c, a/b-c, a/b/c
+    let cand = name;
+    for (;;) {
+      const hit = `${desk}${dir}/${cand}.hoon`;
+      if (fileSet.has(hit)) return hit;
+      if (!cand.includes("-")) return null;
+      cand = cand.replace("-", "/");
+    }
+  };
+  for (const { rune, body } of runes) {
+    if (rune === "-" || rune === "+") {
+      for (let name of body.split(",")) {
+        name = name.trim().replace(/^\*/, "").replace(/^[\w-]+=/, "").split(/\s/)[0];
+        if (!name) continue;
+        const hit = resolve(rune === "-" ? "sur" : "lib", name);
+        if (hit) local.add(hit); else external.push(name);
+      }
+    } else {
+      const m = body.match(/(?:^|\s)\/([\w\-/.~]+)/);
+      const hit = m && `${desk}${m[1].replace(/\/$/, "")}.hoon`;
+      if (hit && fileSet.has(hit)) local.add(hit);
+    }
+  }
+  return { local: [...local].filter((x) => x !== f), external };
+}
+const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, hoon: hoonImports };
 const scanImports = (f, text) => importsOf[langOf(f)]?.(f, text) ?? { local: [], external: [] };
 
 // 3b. Tables: read from Drizzle (pgTable/mysqlTable/sqliteTable), JPA @Entity classes, SQL CREATE TABLE and Prisma models.
@@ -268,10 +319,11 @@ function summaryOf(f, text) {
   let body = text.replace(/^\s*(["']use (client|server)["'];?\s*)/, "");
   if (langOf(f) === "js") body = body.replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?|^\s*import\s*["'][^"']+["'];?/gm, "");
   else body = body.replace(/^\s*(package|import|from)\s[^\n]*$/gm, "").replace(/^#![^\n]*$/m, "");
+  if (langOf(f) === "hoon") body = body.replace(/^\/[-+=*~%$]\s[^\n]*(\n[ \t]+[^\n]*)*/gm, "").trimStart();
   body = body.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
   let s = "";
-  const m = body.match(/^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+))/);
-  if (m) s = (m[1] || m[2] || m[3] || m[4] || m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+|\*|#+)\s?/, "")).filter((l) => !l.startsWith("@")).join(" ").replace(/\s+/g, " ").trim();
+  const m = body.match(/^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+)|((?:[ \t]*::[^\n]*\n?)+))/);
+  if (m) s = (m[1] || m[2] || m[3] || m[4] || m[5] || m[6]).split("\n").map((l) => l.trim().replace(/^(\/\/+|\*|#+|::+)\s?/, "")).filter((l) => !l.startsWith("@")).join(" ").replace(/\s+/g, " ").trim();
   if (/^(copyright|license|spdx)/i.test(s)) s = "";
   const dot = s.search(/[.!?](\s|$)/);
   if (dot > 15) s = s.slice(0, dot + 1);
@@ -557,6 +609,7 @@ function redact(t) {
 const DECL = {
   js: /^\s*(export\s+(default\s+)?)?(async\s+)?(function\*?|class|interface|type|enum|const|let)\s+[\w$]+|^\s*export\s+\{|^\s*(public|private|protected|static|async|get|set)?\s*[\w$]+\s*\([^)]*\)\s*[:{]/,
   jvm: /^\s*(@\w+|((public|private|protected|internal|static|final|abstract|open|data|override|suspend)\s+)*(class|interface|enum|record|object|fun|val|var|void|[A-Z][\w<>,\[\] ?]*)\s+\w+\s*[({=:<]?)/,
+  hoon: /^\s*(\+\+|\+\$|\+\*)\s+\S|^\s*\|[%_@^]/,
   py: /^\s*(async\s+)?(def|class)\s+\w+|^[A-Z_][A-Z0-9_]*\s*=/,
 };
 function outline(f, text) {

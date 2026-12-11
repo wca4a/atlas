@@ -11,7 +11,7 @@ box in place, arrows attach to the deepest open box, and arrows leaving an open 
 its border. Hovering shows one line. Your job is the **meaning**. The builder works out the **facts**.
 
 Files in this skill's folder (the base directory shown when this skill loads):
-- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, and Apex classes/triggers and Lightning Web
+- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, Hoon, and Apex classes/triggers and Lightning Web
   Components for Salesforce DX), places every file in your groups, derives arrows
   from real imports, detects outside services, and writes `atlas.html` + `index.json` beside the model.
 - `viewer.html`: the page. **Don't restyle or edit it** for a single repo.
@@ -125,5 +125,9 @@ Apex namespace. A class links to the classes in its own namespace whose names it
 `@salesforce/apex/…` imports become arrows to the component or Apex class. Good `exclude` entries:
 `"**/staticresources/**"`, `"**/__tests__/**"`, `"**/*Test.cls"`. Named Credentials are outside services:
 `"detect": { "text": "callout:MyCredential" }`.
+
+**Hoon (Urbit):** `/-` names become arrows into the desk's `sur/`, `/+` into its `lib/`, and `/=` paths into the
+desk. A desk root is the folder with `desk.bill` or `sys.kelvin`. Files the desk pins from other desks but doesn't
+keep in the repo show as unresolved. A file's opening `::` comment is its summary.
 
 **Secrets:** never put a secret value in the model or notes. Name env vars by key only, if at all.
